@@ -160,14 +160,15 @@ cursor walk).
 **Hold `S5` + encoder = transport.** Reach play/pause/stop without
 leaving the current page.
 
-- Encoder click → toggle play/pause.
-- Encoder CW → reset (release notes, zero playhead).
+- Encoder CW → toggle play/pause.
 - Encoder CCW → stop. Notes ring out per envelope release.
 - Encoder CCW twice within 400 ms → panic. Hard mute on every voice.
 
-A plain `S5` press (no encoder activity) still toggles sequencer mode
-as before — the chord only consumes the release when the encoder
-actually fires.
+Encoder click while holding `S5` is **not** consumed by the transport
+chord — it stays available for the substep editor on step 5
+(see S5a substep editor below). A plain `S5` press (no encoder
+activity) still toggles sequencer mode as before; the chord only
+consumes the release when the encoder actually rotates.
 
 **Hold `S7` + encoder turn = jump between Transport and Mixer pages.**
 Cycles between `S7 — Transport` and `S6b — Performance mixer` from
@@ -522,7 +523,7 @@ performance dimension.
 
 ```
 top  note | vel  | vamt | rate
-bot  subs | prob | glid | gtim
+bot  subs | prob | glid | sfx
 ```
 
 | Cell   | Name                | Range / behavior |
@@ -532,12 +533,9 @@ bot  subs | prob | glid | gtim
 | `vamt` | Velocity → VCA depth| Voice-wide config (mod slot 11 amount); not lockable per step. |
 | `rate` | Step rate           | Per-step rate override — replaces the track `rate` for this step (no relative math). `trk` = inherit track rate (no override). Other values are the same 15 musical entries available on S6a (`32` … `2B`). |
 | `subs` | Sub-steps / mode    | Bipolar combined SSUB+REPT cell. CCW = repeats `8r`..`1r`, deadzone at center, CW = ratchets `1x`..`8x`. Display: `Nr` / `0` / `Nx` / `cus` (custom from substep editor). |
-| `prob` | Probability         | 0..127 → 0..100% per-step fire probability. |
-| `glid` | Glide               | Tie this step to the next — suppresses envelope retrigger on the next step (legato). |
-| `gtim` | Glide time          | Voice-wide portamento time on glided notes; not lockable per step. |
-
-A planned v4.0 change drops `glid` and renames `gtim` → lockable
-`glid`; see [Pending v4.0 release](#pending-v40-release).
+| `prob` | Probability         | 0..127 → 0..100% per-step fire probability. Also gates `sfx`. |
+| `glid` | Per-step glide time | 0..127 portamento time, applied to this step only. 0 = no glide. |
+| `sfx`  | Step modifier       | Per-step only (no track default — shows `----` when no step held). Gated by `prob`. Values: `none` (default fire), `skip` (do not fire; advance), `fwd`/`rev` (set track direction sticky), `dir` (toggle Fwd↔Rev sticky), `rjmp` (jump to a random step), `jmp1`..`jmp8` (jump to absolute step). |
 
 ### S5b — Voice 1 page (cursor 8..15)
 
@@ -609,9 +607,9 @@ While the editor is active:
   gated-repeat and gated-ratchet modes. A pickup guard absorbs the
   first ADC reading on entry so the resting pot position doesn't
   overwrite the stored value.
-- **Pot 1 (`mint` slot):** **MINT** — interval step size, 0..12.
-  Labels: `off`, `m2`, `M2`, `m3`, `M3`, `P4`, `TT`, `P5`, `m6`, `M6`,
-  `m7`, `M7`, `oct`.
+- **Pot 1 (`mint` slot):** **MINT** — chord shape, 0..12.
+  Labels: `off`, `oct`, `pwr`, `maj`, `min`, `sus2`, `sus4`, `dim`,
+  `7`, `m7`, `M7`, `7sus`, `pent`.
 - **Pot 2 (`mdir` slot):** **MDIR** — wave shape: `up` / `dn`
   (sawtooth), `ud` / `ud+` / `ud-` (triangle), `rnd` / `rnd+` / `rnd-`
   (random). See **Mutation** below.
@@ -638,28 +636,30 @@ survives the trim, all active slots re-enable.
 ### Mutation (MINT + MDIR + MOCT)
 
 When MINT is non-zero, every ratchet sub-trigger and repeat fire
-after the first walks the step's pitch by integer multiples of MINT
-semitones, bounded to ±`MOCT × 12` semitones from the base note. MDIR
-selects the wave shape of the walk. The final pitch is clamped to
-0..127 and re-quantized to the track's scale.
+after the first walks the step's pitch through the chord tones
+selected by MINT, climbing by 12 semitones each time the walk
+cycles through the chord. MOCT caps the climb at ±`MOCT` octaves
+from the base note. MDIR selects the shape of the walk. The final
+pitch is clamped to 0..127 and re-quantized to the track's scale.
 
-**MINT** sets the step size in semitones:
+**MINT** selects the chord whose tones the walk visits. Each chord
+is a list of semitone offsets from the step's note (the root):
 
-| Label | Semitones | Interval     |
-|-------|-----------|--------------|
-| `off` | —         | disabled     |
-| `m2`  | 1         | minor 2nd    |
-| `M2`  | 2         | major 2nd    |
-| `m3`  | 3         | minor 3rd    |
-| `M3`  | 4         | major 3rd    |
-| `P4`  | 5         | perfect 4th  |
-| `TT`  | 6         | tritone      |
-| `P5`  | 7         | perfect 5th  |
-| `m6`  | 8         | minor 6th    |
-| `M6`  | 9         | major 6th    |
-| `m7`  | 10        | minor 7th    |
-| `M7`  | 11        | major 7th    |
-| `oct` | 12        | octave       |
+| Label  | Intervals          | Notes                          |
+|--------|--------------------|--------------------------------|
+| `off`  | —                  | disabled                       |
+| `oct`  | {0}                | pure octave climb              |
+| `pwr`  | {0, 7}             | root + 5                       |
+| `maj`  | {0, 4, 7}          | major triad                    |
+| `min`  | {0, 3, 7}          | minor triad                    |
+| `sus2` | {0, 2, 7}          | suspended 2nd                  |
+| `sus4` | {0, 5, 7}          | suspended 4th                  |
+| `dim`  | {0, 3, 6}          | diminished                     |
+| `7`    | {0, 4, 7, 10}      | dominant 7                     |
+| `m7`   | {0, 3, 7, 10}      | minor 7                        |
+| `M7`   | {0, 4, 7, 11}      | major 7                        |
+| `7sus` | {0, 5, 7, 10}      | 7sus4                          |
+| `pent` | {0, 3, 5, 7, 10}   | minor pentatonic               |
 
 **MDIR** sets the wave shape of the walk:
 
@@ -670,15 +670,16 @@ selects the wave shape of the walk. The final pitch is clamped to
 | `ud`  | triangle | `±MOCT` oct, bipolar around base note    |
 | `ud+` | triangle | base ↔ `+MOCT` oct (bounces off base)    |
 | `ud-` | triangle | base ↔ `−MOCT` oct (bounces off base)    |
-| `rnd` | random   | random MINT-multiple in `±MOCT` oct      |
-| `rnd+`| random   | random MINT-multiple in 0..`+MOCT` oct   |
-| `rnd-`| random   | random MINT-multiple in 0..`−MOCT` oct   |
+| `rnd` | random   | random chord-tone position in `±MOCT` oct |
+| `rnd+`| random   | random chord-tone position in 0..`+MOCT` oct |
+| `rnd-`| random   | random chord-tone position in 0..`−MOCT` oct |
 
-All eight modes step in integer multiples of MINT, so the labelled
-musical interval is preserved as the step size — `mint=oct, moct=4,
-up` walks base, +1, +2, +3, +4 oct, then wraps. `rnd` differs from
-`ud` only in choosing the next MINT-multiple at random instead of in
-a deterministic wave; both are bounded by MOCT.
+All eight modes traverse the chord tones in interval order, with
+each chord-cycle advancing by an octave — `mint=maj, moct=1, up`
+walks base, +M3, +P5, +oct, then wraps; `mint=oct, moct=4, up`
+walks base, +1, +2, +3, +4 oct. `rnd` picks chord-tone positions
+at random instead of stepping through them; both are bounded by
+MOCT.
 
 Mutation is resolved on the controller — the voicecard receives the
 final computed pitch.
@@ -790,7 +791,6 @@ what's outstanding.
 | #8    | S6b mixer cosmetic fixes (S7/S8 cell layout, color convention) | Pending |
 | #10   | S8a patch slot save/load page; OS Info moves to S8b | Pending |
 | #18   | Wavefolder waveform added to the oscillator palette (`para` = fold depth); CZ filter-sim variants may be pulled to free flash | Pending |
-| #23   | S5a layout change: drop legato `glid`, rename `gtim` → lockable `glid` on bot3, leave bot4 empty | Pending |
 | #24   | S7 `swng` — fix or pull (currently appears not to affect the sequencer pattern) | Pending |
 | #25   | S6a bot3 `clr` function: pot selects `clr locks` / `clr steps` / `clr notes` / `clr voice` / `clr all`; long-press S6 to arm, tap to confirm | Pending |
 
@@ -898,8 +898,8 @@ Per-voice volume + MT-S / MT-A / SOLO toggles. State not persisted.
 | `rate` | Step rate         | Per-step rate override (`trk` = inherit track; `32`…`2B` direct, replaces track) |
 | `subs` | Sub-steps / mode  | Bipolar SSUB + REPT cell |
 | `prob` | Probability       | 0..127 → 0..100% |
-| `glid` | Glide (legato)    | Tie to next step |
-| `gtim` | Glide time        | Voice-wide portamento; not lockable |
+| `glid` | Per-step glide time | 0..127 portamento time; 0 = no glide |
+| `sfx`  | Step modifier     | Per-step `none/skip/fwd/rev/dir/rjmp/jmp1..jmp8`; gated by `prob` |
 
 ### S5b Voice 1 page (per-step lockable)
 
